@@ -305,6 +305,38 @@
                 color: #93c5fd;
             }
 
+        .tabs {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            margin-bottom: 1.5rem;
+        }
+
+        .tab-btn {
+            background: rgba(30, 41, 59, 0.85);
+            color: #cbd5e1;
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 0.65rem 1.1rem;
+            font-size: 0.92rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+            .tab-btn.active {
+                background: linear-gradient(90deg, #3b82f6, #6366f1);
+                color: #fff;
+                border-color: transparent;
+            }
+
+        .tab-panel {
+            display: none;
+        }
+
+            .tab-panel.active {
+                display: block;
+            }
+
         .checkbox-row {
             display: flex;
             align-items: center;
@@ -323,6 +355,18 @@
                 margin: 0;
             }
 
+        .two-cols {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1rem;
+        }
+
+        @media (max-width: 700px) {
+            .two-cols {
+                grid-template-columns: 1fr;
+            }
+        }
+
         .data-table {
             width: 100%;
             border-collapse: collapse;
@@ -340,6 +384,21 @@
                 background: #0f172a;
                 color: #93c5fd;
             }
+
+            .data-table tr.winner td {
+                background: rgba(16, 185, 129, 0.12);
+            }
+
+        .result-box.small {
+            min-height: 200px;
+            max-height: 420px;
+        }
+
+        .model-title {
+            font-size: 1rem;
+            margin-bottom: 0.5rem;
+            color: #93c5fd;
+        }
 
         .hint {
             color: var(--text-muted);
@@ -365,11 +424,17 @@
             <div class="badge-group">
                 <span class="badge">ASP.NET Core 8 Web API</span>
                 <span class="badge">Google AI Studio (Gemini 2.5)</span>
-                <span class="badge">Week 7: Структуриран JSON</span>
+                <span class="badge">Week 7: JSON • Сравнение на модели</span>
                 <span class="badge">Multimodal Vision</span>
             </div>
         </header>
 
+        <nav class="tabs">
+            <button type="button" class="tab-btn active" data-tab="tab-analyze">Анализ + JSON обекти (Зад. 1)</button>
+            <button type="button" class="tab-btn" data-tab="tab-models">Сравнение на модели (Зад. 2)</button>
+        </nav>
+
+        <div class="tab-panel active" id="tab-analyze">
             <div class="grid">
                 <div class="card">
                     <h2>1. Качване на снимка и настройка на заявката</h2>
@@ -399,6 +464,7 @@
                             <select id="modelSelect" name="model">
                                 <option value="gemini-2.5-flash" selected>gemini-2.5-flash (Бърз мултимодален модел)</option>
                                 <option value="gemini-2.5-pro">gemini-2.5-pro (Висока прецизност и логика)</option>
+                                <option value="gemini-3.8-flash">gemini-3.8-flash (за нови API ключове)</option>
                             </select>
                         </div>
 
@@ -434,6 +500,62 @@
                     <div class="result-box" id="resultOutput">Тук ще се появи генерираното от Google Gemini описание на качената снимка...</div>
                 </div>
             </div>
+        </div>
+
+        <div class="tab-panel" id="tab-models">
+            <div class="grid">
+                <div class="card">
+                    <h2>Един и същ промпт към два модела</h2>
+                    <form id="modelsForm">
+                        <div class="form-group">
+                            <label for="modelsImageInput">Снимка с ръкописен текст или таблица:</label>
+                            <div class="upload-zone">
+                                <input type="file" id="modelsImageInput" accept="image/png,image/jpeg,image/webp,image/gif" />
+                            </div>
+                            <div class="sample-buttons">
+                                <button type="button" class="btn-sample" id="btnSampleTable">Генерирай примерна „ръкописна“ таблица</button>
+                            </div>
+                            <div class="preview-box">
+                                <span class="preview-placeholder" id="modelsPlaceholder">Все още не е избрано изображение</span>
+                                <img id="modelsPreview" alt="Преглед" />
+                            </div>
+                        </div>
+
+                        <div class="two-cols">
+                            <div class="form-group">
+                                <label for="modelA">Модел А:</label>
+                                <select id="modelA">
+                                    <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
+                                    <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label for="modelB">Модел Б:</label>
+                                <select id="modelB">
+                                    <option value="gemini-2.5-pro" selected>gemini-2.5-pro</option>
+                                    <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                </select>
+                            </div>
+                        </div>
+                        <p class="hint">Ако gemini-2.5-pro върне 404 („no longer available to new users“), сървърът автоматично пробва резервния модел от appsettings.json (Gemini:ModelFallbacks).</p>
+
+                        <div class="form-group" style="margin-top:1rem">
+                            <label for="modelsPrompt">Сложен визуален промпт:</label>
+                            <textarea id="modelsPrompt">Разчети целия ръкописен текст или таблица от изображението. Ако е таблица, представи я като Markdown таблица. Отбележи думите или клетките, в които не си сигурен.</textarea>
+                        </div>
+
+                        <button type="submit" class="btn-submit" id="modelsBtn"><span>Сравни моделите</span></button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h2>Резултат от сравнението</h2>
+                    <div id="modelsStatus" class="status-banner"></div>
+                    <div id="modelsTableWrap"></div>
+                    <div id="modelsOutputs"></div>
+                </div>
+            </div>
+        </div>
 
         <footer>
             Учебен проект по „Интегриране на приложения с ИИ" • Пловдивски университет „Паисий Хилендарски", ФМИ
@@ -629,6 +751,41 @@
                             return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
                         }
 
+                        function setStatus(el, type, text) {
+                            el.className = 'status-banner ' + type;
+                            el.textContent = text;
+                        }
+
+                        function bindPreview(input, img, placeholder) {
+                            input.addEventListener('change', () => {
+                                if (input.files && input.files[0]) {
+                                    img.src = URL.createObjectURL(input.files[0]);
+                                    img.style.display = 'block';
+                                    placeholder.style.display = 'none';
+                                }
+                            });
+                        }
+
+                        function setInputFile(input, file) {
+                            const dt = new DataTransfer();
+                            dt.items.add(file);
+                            input.files = dt.files;
+                            input.dispatchEvent(new Event('change'));
+                        }
+
+                        function canvasToFile(canvas, fileName) {
+                            return new Promise(resolve => canvas.toBlob(blob => resolve(new File([blob], fileName, { type: 'image/png' })), 'image/png'));
+                        }
+
+                        document.querySelectorAll('.tab-btn').forEach(btn => {
+                            btn.addEventListener('click', () => {
+                                document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+                                document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+                                btn.classList.add('active');
+                                document.getElementById(btn.dataset.tab).classList.add('active');
+                            });
+                        });
+
                         function renderObjectsTable(objects) {
                             if (!objects.length) return '<p class="hint">Моделът не разпозна обекти.</p>';
                             const rows = objects.map(o => `
@@ -644,6 +801,91 @@
                                 <thead><tr><th>Обект</th><th>Категория</th><th>Брой</th><th>Цвят</th><th>Място</th><th>Увереност</th></tr></thead>
                                 <tbody>${rows}</tbody></table>`;
                         }
+
+                        const modelsImageInput = document.getElementById('modelsImageInput');
+                        bindPreview(modelsImageInput, document.getElementById('modelsPreview'), document.getElementById('modelsPlaceholder'));
+
+                        document.getElementById('btnSampleTable').addEventListener('click', async () => {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = 700; canvas.height = 420;
+                            const ctx = canvas.getContext('2d');
+                            ctx.fillStyle = '#fdfdf5'; ctx.fillRect(0, 0, 700, 420);
+                            ctx.strokeStyle = '#1e3a8a'; ctx.lineWidth = 2;
+                            const rows = [
+                                ['Продукт', 'Кол.', 'Цена'],
+                                ['Ябълки', '3 кг', '4.80 лв'],
+                                ['Хляб', '2 бр', '3.10 лв'],
+                                ['Мляко', '1 л', '2.45 лв'],
+                                ['Общо', '', '10.35 лв']
+                            ];
+                            const colX = [40, 330, 490, 660];
+                            rows.forEach((row, r) => {
+                                const y = 40 + r * 70;
+                                ctx.beginPath(); ctx.moveTo(40, y); ctx.lineTo(660, y + (r % 2 ? 3 : -2)); ctx.stroke();
+                                row.forEach((cell, c) => {
+                                    ctx.save();
+                                    ctx.translate(colX[c] + 15, y + 48);
+                                    ctx.rotate((Math.random() - 0.5) * 0.06);
+                                    ctx.fillStyle = '#1e3a8a';
+                                    ctx.font = (r === 0 ? 'bold ' : '') + 'italic 30px "Segoe Script", "Comic Sans MS", cursive';
+                                    ctx.fillText(cell, 0, 0);
+                                    ctx.restore();
+                                });
+                            });
+                            ctx.beginPath(); ctx.moveTo(40, 390); ctx.lineTo(660, 388); ctx.stroke();
+                            colX.forEach(x => { ctx.beginPath(); ctx.moveTo(x, 40); ctx.lineTo(x + 2, 390); ctx.stroke(); });
+                            setInputFile(modelsImageInput, await canvasToFile(canvas, 'handwritten-table.png'));
+                        });
+
+                        document.getElementById('modelsForm').addEventListener('submit', async (e) => {
+                            e.preventDefault();
+                            const status = document.getElementById('modelsStatus');
+                            const btn = document.getElementById('modelsBtn');
+                            const file = modelsImageInput.files && modelsImageInput.files[0];
+                            if (!file) { setStatus(status, 'error', 'Моля, изберете изображение.'); return; }
+
+                            const formData = new FormData();
+                            formData.append('image', file, file.name);
+                            formData.append('prompt', document.getElementById('modelsPrompt').value);
+                            formData.append('models', document.getElementById('modelA').value);
+                            formData.append('models', document.getElementById('modelB').value);
+
+                            btn.disabled = true;
+                            setStatus(status, 'loading', 'Моделите се изпълняват последователно... Pro моделът може да отнеме до минута.');
+                            document.getElementById('modelsTableWrap').innerHTML = '';
+                            document.getElementById('modelsOutputs').innerHTML = '';
+
+                            try {
+                                const response = await fetch('/api/vision/compare-models', { method: 'POST', body: formData });
+                                const data = await response.json();
+                                if (!response.ok) { setStatus(status, 'error', data.errorMessage || 'Грешка при сравнението.'); return; }
+
+                                const rows = data.results.map(r => `
+                                    <tr class="${r.success && r.modelUsed === data.fastestModel ? 'winner' : ''}">
+                                        <td><strong>${escapeHtml(r.modelUsed)}</strong>${r.fallbackFrom ? `<br><span class="hint">вместо ${escapeHtml(r.fallbackFrom)} (404)</span>` : ''}</td>
+                                        <td>${r.elapsedMilliseconds} ms ${r.success && r.modelUsed === data.fastestModel ? '⚡' : ''}</td>
+                                        <td>${r.success ? r.wordCount + ' думи / ' + r.characterCount + ' знака' : '—'} ${r.success && r.modelUsed === data.mostDetailedModel ? '📝' : ''}</td>
+                                        <td>${r.success ? 'OK' : 'Грешка'}</td>
+                                    </tr>`).join('');
+                                document.getElementById('modelsTableWrap').innerHTML = `<table class="data-table">
+                                    <thead><tr><th>Модел</th><th>ElapsedMilliseconds</th><th>Детайлност</th><th>Статус</th></tr></thead>
+                                    <tbody>${rows}</tbody></table>
+                                    <p class="hint">⚡ най-бърз: ${escapeHtml(data.fastestModel || '—')} · 📝 най-подробен: ${escapeHtml(data.mostDetailedModel || '—')}</p>`;
+
+                                document.getElementById('modelsOutputs').innerHTML = data.results.map(r => `
+                                    <div style="margin-top:1rem">
+                                        <div class="model-title">${escapeHtml(r.modelUsed)} — ${r.elapsedMilliseconds} ms</div>
+                                        <div class="result-box small">${escapeHtml(r.success ? r.description : r.errorMessage)}</div>
+                                    </div>`).join('');
+
+                                const allOk = data.results.every(r => r.success);
+                                setStatus(status, allOk ? 'success' : 'error', allOk ? 'Сравнението завърши успешно!' : 'Някой от моделите върна грешка – вижте по-долу.');
+                            } catch (err) {
+                                setStatus(status, 'error', 'Мрежова грешка: ' + err.message);
+                            } finally {
+                                btn.disabled = false;
+                            }
+                        });
 
     </script>
 </body>

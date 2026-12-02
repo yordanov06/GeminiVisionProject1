@@ -8,7 +8,7 @@ builder.Services.Configure<GeminiOptions>(
 
 builder.Services.AddHttpClient<IGeminiVisionService, GeminiVisionService>(client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(60);
+    client.Timeout = TimeSpan.FromSeconds(180);
 });
 
 builder.Services.AddControllers();

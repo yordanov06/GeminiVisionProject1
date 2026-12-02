@@ -143,6 +143,7 @@ public class GeminiVisionService : IGeminiVisionService
             {
                 _logger.LogWarning("Gemini API върна грешка {StatusCode}: {Body}", response.StatusCode, responseBody);
                 result.Success = false;
+                result.HttpStatusCode = (int)response.StatusCode;
                 result.ErrorMessage = $"Грешка от Gemini API ({(int)response.StatusCode}): {ExtractApiError(responseBody)}";
                 return result;
             }
@@ -157,6 +158,8 @@ public class GeminiVisionService : IGeminiVisionService
 
             result.Success = true;
             result.Description = extractedText;
+            result.CharacterCount = extractedText.Length;
+            result.WordCount = CountWords(extractedText);
 
             if (generationConfig?.IsJson == true)
             {
@@ -175,6 +178,76 @@ public class GeminiVisionService : IGeminiVisionService
             return result;
         }
     }
+
+    public async Task<ModelComparisonResult> CompareModelsAsync(
+        ImageAnalysisRequest request,
+        IEnumerable<string>? models = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        var modelList = (models ?? Enumerable.Empty<string>())
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .Select(m => m.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (modelList.Count == 0)
+        {
+            modelList = _options.ComparisonModels.Count > 0
+                ? _options.ComparisonModels.ToList()
+                : new List<string> { "gemini-2.5-flash", "gemini-2.5-pro" };
+        }
+
+        var comparison = new ModelComparisonResult();
+
+        foreach (var model in modelList)
+        {
+            var result = await AnalyzeImageAsync(CloneForModel(request, model), null, cancellationToken);
+
+            if (!result.Success && result.HttpStatusCode == 404 &&
+                TryGetFallback(model, out var fallback))
+            {
+                _logger.LogWarning("Модел {Model} е недостъпен (404). Използва се резервен модел {Fallback}.", model, fallback);
+                var fallbackResult = await AnalyzeImageAsync(CloneForModel(request, fallback), null, cancellationToken);
+                fallbackResult.FallbackFrom = model;
+                result = fallbackResult;
+            }
+
+            comparison.Results.Add(result);
+        }
+
+        var successful = comparison.Results.Where(r => r.Success).ToList();
+        comparison.PromptUsed = comparison.Results.FirstOrDefault()?.PromptUsed ?? request.Prompt;
+        comparison.FastestModel = successful.OrderBy(r => r.ElapsedMilliseconds).FirstOrDefault()?.ModelUsed;
+        comparison.MostDetailedModel = successful.OrderByDescending(r => r.WordCount).FirstOrDefault()?.ModelUsed;
+
+        return comparison;
+    }
+
+    private bool TryGetFallback(string model, out string fallback)
+    {
+        if (_options.ModelFallbacks.TryGetValue(model, out var configured) && !string.IsNullOrWhiteSpace(configured))
+        {
+            fallback = configured;
+            return true;
+        }
+
+        fallback = string.Empty;
+        return false;
+    }
+
+    private static ImageAnalysisRequest CloneForModel(ImageAnalysisRequest source, string model) => new()
+    {
+        Prompt = source.Prompt,
+        ModelName = model,
+        ImageBytes = source.ImageBytes,
+        MimeType = source.MimeType,
+        FileName = source.FileName
+    };
 
     private static void ApplyStructuredJson(ImageAnalysisResult result, string json)
     {
@@ -228,6 +301,9 @@ public class GeminiVisionService : IGeminiVisionService
         }
         return t;
     }
+
+    private static int CountWords(string text) =>
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
 
     public static string ExtractTextFromResponse(string jsonResponse)
     {

@@ -14,6 +14,9 @@ public class VisionController : ControllerBase
     private const string DefaultDetectPrompt =
         "Разпознай всички обекти на изображението. За всеки обект върни име (на български), категория, брой, основен цвят, местоположение в кадъра и увереност от 0 до 1.";
 
+    private const string DefaultComparePrompt =
+        "Разчети целия ръкописен текст или таблица от изображението. Ако е таблица, представи я като Markdown таблица. Отбележи думите или клетките, в които не си сигурен.";
+
     private readonly IGeminiVisionService _visionService;
     private readonly ILogger<VisionController> _logger;
 
@@ -78,6 +81,27 @@ public class VisionController : ControllerBase
         }
 
         return Ok(result.DetectedObjects ?? new List<DetectedObject>());
+    }
+
+    [HttpPost("compare-models")]
+    public async Task<ActionResult<ModelComparisonResult>> CompareModels(
+        [FromForm] IFormFile? image,
+        [FromForm] string? prompt,
+        [FromForm] List<string>? models,
+        CancellationToken cancellationToken = default)
+    {
+        if (image == null || image.Length == 0)
+        {
+            return BadRequest(new { errorMessage = "Моля, изберете и качете валидно изображение." });
+        }
+
+        var request = await BuildRequestAsync(image, prompt, null, DefaultComparePrompt, cancellationToken);
+
+        _logger.LogInformation("Сравнение на модели {Models} за '{FileName}'",
+            models == null ? "(по подразбиране)" : string.Join(", ", models), request.FileName);
+
+        var comparison = await _visionService.CompareModelsAsync(request, models, cancellationToken);
+        return Ok(comparison);
     }
 
     [HttpGet("health")]

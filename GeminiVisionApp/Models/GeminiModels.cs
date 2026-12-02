@@ -22,8 +22,14 @@ public class ImageAnalysisResult
     public int ImageSizeBytes { get; set; }
     public string MimeType { get; set; } = string.Empty;
 
+    public int? HttpStatusCode { get; set; }
+
     public List<DetectedObject>? DetectedObjects { get; set; }
 
+    public int WordCount { get; set; }
+    public int CharacterCount { get; set; }
+
+    public string? FallbackFrom { get; set; }
 }
 
 public class GenerationConfig
@@ -77,10 +83,22 @@ public class DetectedObject
     public double Confidence { get; set; }
 }
 
+public class ModelComparisonResult
+{
+    public string PromptUsed { get; set; } = string.Empty;
+    public List<ImageAnalysisResult> Results { get; set; } = new();
+    public string? FastestModel { get; set; }
+    public string? MostDetailedModel { get; set; }
+}
+
 public class GeminiOptions
 {
     public const string SectionName = "Gemini";
     public string ApiKey { get; set; } = string.Empty;
     public string DefaultModel { get; set; } = "gemini-2.5-flash";
     public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com/v1beta/models";
+
+    public List<string> ComparisonModels { get; set; } = new();
+
+    public Dictionary<string, string> ModelFallbacks { get; set; } = new();
 }

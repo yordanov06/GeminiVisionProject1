@@ -301,4 +301,55 @@ public class GeminiVisionServiceTests
         Assert.False(result.Success);
         Assert.Contains("JSON", result.ErrorMessage);
     }
+
+    [Fact]
+    public async Task Task2_CompareModelsAsync_MeasuresEachModelAndPicksFastest()
+    {
+        var handler = new FakeHttpMessageHandler(req =>
+            req.RequestUri!.ToString().Contains("gemini-2.5-pro")
+                ? OkGemini("Много по-подробно описание на ръкописната таблица с всички редове и колони.")
+                : OkGemini("Кратко описание."));
+        var service = CreateService(handler);
+
+        var comparison = await service.CompareModelsAsync(
+            new ImageAnalysisRequest { ImageBytes = new byte[] { 1, 2 }, MimeType = "image/png", Prompt = "Разчети таблицата." },
+            new[] { "gemini-2.5-flash", "gemini-2.5-pro" });
+
+        Assert.Equal(2, comparison.Results.Count);
+        Assert.Equal("gemini-2.5-flash", comparison.Results[0].ModelUsed);
+        Assert.Equal("gemini-2.5-pro", comparison.Results[1].ModelUsed);
+        Assert.All(comparison.Results, r => Assert.True(r.ElapsedMilliseconds >= 0));
+        Assert.Equal("gemini-2.5-pro", comparison.MostDetailedModel);
+        Assert.NotNull(comparison.FastestModel);
+        Assert.True(comparison.Results[1].WordCount > comparison.Results[0].WordCount);
+    }
+
+    [Fact]
+    public async Task Task2_CompareModelsAsync_On404_UsesConfiguredFallback()
+    {
+        var handler = new FakeHttpMessageHandler(req =>
+            req.RequestUri!.ToString().Contains("gemini-2.5-pro:")
+                ? new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("""{"error":{"code":404,"message":"This model models/gemini-2.5-pro is no longer available to new users."}}""",
+                        Encoding.UTF8, "application/json")
+                }
+                : OkGemini("Отговор."));
+
+        var options = Options.Create(new GeminiOptions
+        {
+            ApiKey = "TEST_API_KEY",
+            ModelFallbacks = new Dictionary<string, string> { ["gemini-2.5-pro"] = "gemini-3.8-flash" }
+        });
+        var service = new GeminiVisionService(new HttpClient(handler), options, NullLogger<GeminiVisionService>.Instance);
+
+        var comparison = await service.CompareModelsAsync(
+            new ImageAnalysisRequest { ImageBytes = new byte[] { 1 }, MimeType = "image/png" },
+            new[] { "gemini-2.5-flash", "gemini-2.5-pro" });
+
+        var pro = comparison.Results[1];
+        Assert.True(pro.Success);
+        Assert.Equal("gemini-3.8-flash", pro.ModelUsed);
+        Assert.Equal("gemini-2.5-pro", pro.FallbackFrom);
+    }
 }

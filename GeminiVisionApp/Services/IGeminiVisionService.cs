@@ -8,4 +8,9 @@ public interface IGeminiVisionService
         ImageAnalysisRequest request,
         GenerationConfig? generationConfig = null,
         CancellationToken cancellationToken = default);
+
+    Task<ModelComparisonResult> CompareModelsAsync(
+        ImageAnalysisRequest request,
+        IEnumerable<string>? models = null,
+        CancellationToken cancellationToken = default);
 }
