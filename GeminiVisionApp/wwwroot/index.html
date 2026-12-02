@@ -305,6 +305,48 @@
                 color: #93c5fd;
             }
 
+        .checkbox-row {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            font-size: 0.9rem;
+            color: #cbd5e1;
+        }
+
+            .checkbox-row input {
+                width: 18px;
+                height: 18px;
+                accent-color: var(--accent);
+            }
+
+            .checkbox-row label {
+                margin: 0;
+            }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.88rem;
+            margin-bottom: 1rem;
+        }
+
+            .data-table th, .data-table td {
+                border: 1px solid var(--card-border);
+                padding: 0.5rem 0.6rem;
+                text-align: left;
+            }
+
+            .data-table th {
+                background: #0f172a;
+                color: #93c5fd;
+            }
+
+        .hint {
+            color: var(--text-muted);
+            font-size: 0.82rem;
+            margin-top: 0.35rem;
+        }
+
         footer {
             margin-top: 2rem;
             text-align: center;
@@ -323,12 +365,12 @@
             <div class="badge-group">
                 <span class="badge">ASP.NET Core 8 Web API</span>
                 <span class="badge">Google AI Studio (Gemini 2.5)</span>
+                <span class="badge">Week 7: Структуриран JSON</span>
                 <span class="badge">Multimodal Vision</span>
             </div>
         </header>
 
             <div class="grid">
-                <!-- Лява колона: Входни данни -->
                 <div class="card">
                     <h2>1. Качване на снимка и настройка на заявката</h2>
                     <form id="visionForm">
@@ -360,6 +402,11 @@
                             </select>
                         </div>
 
+                        <div class="form-group checkbox-row">
+                            <input type="checkbox" id="jsonOutputInput" />
+                            <label for="jsonOutputInput">Структуриран JSON изход – списък от разпознатите обекти (responseMimeType = "application/json")</label>
+                        </div>
+
                         <div class="form-group">
                             <label for="promptInput">Текстово задание (Prompt) към ИИ модела:</label>
                             <textarea id="promptInput" name="prompt">Опиши подробно какво се вижда на това изображение на български език. Посочи основните обекти, цветове, надписи и цялостния контекст.</textarea>
@@ -371,7 +418,6 @@
                     </form>
                 </div>
 
-                <!-- Дясна колона: Резултат -->
                 <div class="card">
                     <h2>2. Резултат от мултимодалния анализ</h2>
 
@@ -384,6 +430,7 @@
                         <div class="meta-pill">Формат: <strong id="metaMime">—</strong></div>
                     </div>
 
+                    <div id="objectsTableWrap"></div>
                     <div class="result-box" id="resultOutput">Тук ще се появи генерираното от Google Gemini описание на качената снимка...</div>
                 </div>
             </div>
@@ -427,7 +474,6 @@
                             }
                         });
 
-                        // Генериране на примерна схема чрез HTML5 Canvas за лесно тестване
                         function generateSampleImage(type) {
                             const canvas = document.createElement('canvas');
                             canvas.width = 640;
@@ -442,7 +488,6 @@
                                 ctx.font = 'bold 22px sans-serif';
                                 ctx.fillText('ASP.NET Core + Google Gemini AI Vision', 110, 45);
 
-                                // Блок 1: Браузър клиент
                                 ctx.fillStyle = '#1e40af';
                                 ctx.fillRect(40, 110, 150, 120);
                                 ctx.strokeStyle = '#60a5fa';
@@ -454,7 +499,6 @@
                                 ctx.font = '13px sans-serif';
                                 ctx.fillText('Upload Image + Prompt', 50, 190);
 
-                                // Блок 2: ASP.NET API
                                 ctx.fillStyle = '#065f46';
                                 ctx.fillRect(245, 110, 150, 120);
                                 ctx.strokeStyle = '#34d399';
@@ -465,7 +509,6 @@
                                 ctx.font = '13px sans-serif';
                                 ctx.fillText('VisionController', 272, 190);
 
-                                // Блок 3: Gemini AI
                                 ctx.fillStyle = '#5b21b6';
                                 ctx.fillRect(450, 110, 150, 120);
                                 ctx.strokeStyle = '#a78bfa';
@@ -476,7 +519,6 @@
                                 ctx.font = '13px sans-serif';
                                 ctx.fillText('Multimodal API', 480, 190);
 
-                                // Стрелки
                                 ctx.strokeStyle = '#facc15';
                                 ctx.lineWidth = 4;
                                 ctx.beginPath();
@@ -493,17 +535,14 @@
                                 ctx.fillStyle = '#fefce8';
                                 ctx.fillRect(0, 0, 640, 360);
 
-                                // Червен кръг
                                 ctx.fillStyle = '#ef4444';
                                 ctx.beginPath();
                                 ctx.arc(140, 170, 70, 0, Math.PI * 2);
                                 ctx.fill();
 
-                                // Син квадрат
                                 ctx.fillStyle = '#3b82f6';
                                 ctx.fillRect(260, 100, 130, 130);
 
-                                // Зелен триъгълник
                                 ctx.fillStyle = '#10b981';
                                 ctx.beginPath();
                                 ctx.moveTo(510, 95);
@@ -544,8 +583,10 @@
                             formData.append('image', fileToSend, currentFileName || 'upload.png');
                             formData.append('prompt', document.getElementById('promptInput').value);
                             formData.append('model', document.getElementById('modelSelect').value);
+                            formData.append('jsonOutput', document.getElementById('jsonOutputInput').checked ? 'true' : 'false');
 
                             analyzeBtn.disabled = true;
+                            document.getElementById('objectsTableWrap').innerHTML = '';
                             statusBanner.className = 'status-banner loading';
                             statusBanner.textContent = 'Изпращане на мултимодална заявка към Google Gemini API... Моля, изчакайте.';
                             resultOutput.textContent = 'Анализиране на изображението...';
@@ -567,6 +608,9 @@
                                     statusBanner.className = 'status-banner success';
                                     statusBanner.textContent = 'Анализът завърши успешно!';
                                     resultOutput.textContent = data.description;
+                                    if (data.detectedObjects) {
+                                        document.getElementById('objectsTableWrap').innerHTML = renderObjectsTable(data.detectedObjects);
+                                    }
                                 } else {
                                     statusBanner.className = 'status-banner error';
                                     statusBanner.textContent = data.errorMessage || 'Възникна грешка при анализа на изображението.';
@@ -580,6 +624,27 @@
                                 analyzeBtn.disabled = false;
                             }
                         });
+
+                        function escapeHtml(value) {
+                            return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                        }
+
+                        function renderObjectsTable(objects) {
+                            if (!objects.length) return '<p class="hint">Моделът не разпозна обекти.</p>';
+                            const rows = objects.map(o => `
+                                <tr>
+                                    <td>${escapeHtml(o.name)}</td>
+                                    <td>${escapeHtml(o.category)}</td>
+                                    <td>${escapeHtml(o.count)}</td>
+                                    <td>${escapeHtml(o.color || '—')}</td>
+                                    <td>${escapeHtml(o.location || '—')}</td>
+                                    <td>${o.confidence != null ? Math.round(o.confidence * 100) + '%' : '—'}</td>
+                                </tr>`).join('');
+                            return `<table class="data-table">
+                                <thead><tr><th>Обект</th><th>Категория</th><th>Брой</th><th>Цвят</th><th>Място</th><th>Увереност</th></tr></thead>
+                                <tbody>${rows}</tbody></table>`;
+                        }
+
     </script>
 </body>
 </html>

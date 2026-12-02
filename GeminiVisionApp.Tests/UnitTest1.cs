@@ -242,4 +242,63 @@ public class GeminiVisionServiceTests
         Assert.True(payload.Success);
         Assert.Equal("Тестово описание от контролера.", payload.Description);
     }
+
+    private static HttpResponseMessage OkGemini(string text) => new(HttpStatusCode.OK)
+    {
+        Content = new StringContent(
+            System.Text.Json.JsonSerializer.Serialize(new
+            {
+                candidates = new[] { new { content = new { parts = new[] { new { text } } } } }
+            }),
+            Encoding.UTF8, "application/json")
+    };
+
+    [Fact]
+    public async Task Task1_AnalyzeImageAsync_WithGenerationConfig_SendsJsonMimeTypeAndParsesObjects()
+    {
+        var modelJson = """[{"name":"Кръг","category":"фигура","count":1,"color":"червен","location":"вляво","confidence":0.97},{"name":"Квадрат","category":"фигура","count":1,"color":"син","location":"център","confidence":0.95}]""";
+        var handler = new FakeHttpMessageHandler(_ => OkGemini(modelJson));
+        var service = CreateService(handler);
+
+        var result = await service.AnalyzeImageAsync(
+            new ImageAnalysisRequest { ImageBytes = new byte[] { 1, 2, 3 }, MimeType = "image/png" },
+            GenerationConfig.ForObjectDetection());
+
+        Assert.True(result.Success);
+        Assert.Contains("\"generationConfig\"", handler.LastRequestBody);
+        Assert.Contains("\"responseMimeType\":\"application/json\"", handler.LastRequestBody);
+        Assert.Contains("\"responseSchema\"", handler.LastRequestBody);
+        Assert.NotNull(result.DetectedObjects);
+        Assert.Equal(2, result.DetectedObjects!.Count);
+        Assert.Equal("Кръг", result.DetectedObjects[0].Name);
+        Assert.Equal(0.95, result.DetectedObjects[1].Confidence, 2);
+    }
+
+    [Fact]
+    public async Task Task1_AnalyzeImageAsync_WithoutGenerationConfig_DoesNotSendIt()
+    {
+        var handler = new FakeHttpMessageHandler(_ => OkGemini("Обикновено описание."));
+        var service = CreateService(handler);
+
+        var result = await service.AnalyzeImageAsync(
+            new ImageAnalysisRequest { ImageBytes = new byte[] { 1, 2, 3 }, MimeType = "image/png" });
+
+        Assert.True(result.Success);
+        Assert.DoesNotContain("responseMimeType", handler.LastRequestBody);
+        Assert.Null(result.DetectedObjects);
+    }
+
+    [Fact]
+    public async Task Task1_AnalyzeImageAsync_InvalidJsonFromModel_ReturnsError()
+    {
+        var handler = new FakeHttpMessageHandler(_ => OkGemini("това не е JSON"));
+        var service = CreateService(handler);
+
+        var result = await service.AnalyzeImageAsync(
+            new ImageAnalysisRequest { ImageBytes = new byte[] { 1 }, MimeType = "image/png" },
+            GenerationConfig.ForObjectDetection());
+
+        Assert.False(result.Success);
+        Assert.Contains("JSON", result.ErrorMessage);
+    }
 }

@@ -8,6 +8,12 @@ namespace GeminiVisionApp.Controllers;
 [Route("api/[controller]")]
 public class VisionController : ControllerBase
 {
+    private const string DefaultDescribePrompt =
+        "Опиши подробно какво се вижда на това изображение на български език. Посочи основните обекти, цветове, текст и контекст.";
+
+    private const string DefaultDetectPrompt =
+        "Разпознай всички обекти на изображението. За всеки обект върни име (на български), категория, брой, основен цвят, местоположение в кадъра и увереност от 0 до 1.";
+
     private readonly IGeminiVisionService _visionService;
     private readonly ILogger<VisionController> _logger;
 
@@ -17,14 +23,12 @@ public class VisionController : ControllerBase
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
-    /// <summary>
-    /// Приема качена снимка (multipart/form-data) и текстов промпт и връща описание от Gemini AI.
-    /// </summary>
     [HttpPost("analyze")]
     public async Task<ActionResult<ImageAnalysisResult>> Analyze(
         [FromForm] IFormFile? image,
         [FromForm] string? prompt,
         [FromForm] string? model,
+        [FromForm] bool jsonOutput = false,
         CancellationToken cancellationToken = default)
     {
         if (image == null || image.Length == 0)
@@ -36,24 +40,15 @@ public class VisionController : ControllerBase
             });
         }
 
-        using var memoryStream = new MemoryStream();
-        await image.CopyToAsync(memoryStream, cancellationToken);
+        var request = await BuildRequestAsync(image, prompt, model,
+            jsonOutput ? DefaultDetectPrompt : DefaultDescribePrompt, cancellationToken);
 
-        var request = new ImageAnalysisRequest
-        {
-            ImageBytes = memoryStream.ToArray(),
-            MimeType = string.IsNullOrWhiteSpace(image.ContentType) ? "image/png" : image.ContentType,
-            FileName = image.FileName,
-            Prompt = string.IsNullOrWhiteSpace(prompt)
-                ? "Опиши подробно какво се вижда на това изображение на български език. Посочи основните обекти, цветове, текст и контекст."
-                : prompt,
-            ModelName = string.IsNullOrWhiteSpace(model) ? "gemini-2.5-flash" : model
-        };
+        var generationConfig = jsonOutput ? GenerationConfig.ForObjectDetection() : null;
 
-        _logger.LogInformation("Анализиране на изображение '{FileName}' ({Size} байта) с модел {Model}",
-            request.FileName, request.ImageBytes.Length, request.ModelName);
+        _logger.LogInformation("Анализиране на изображение '{FileName}' ({Size} байта) с модел {Model}, JSON: {Json}",
+            request.FileName, request.ImageBytes.Length, request.ModelName, jsonOutput);
 
-        var result = await _visionService.AnalyzeImageAsync(request, cancellationToken);
+        var result = await _visionService.AnalyzeImageAsync(request, generationConfig, cancellationToken);
         if (!result.Success)
         {
             return BadRequest(result);
@@ -62,9 +57,29 @@ public class VisionController : ControllerBase
         return Ok(result);
     }
 
-    /// <summary>
-    /// Връща статус на услугата за проверка на работоспособността.
-    /// </summary>
+    [HttpPost("objects")]
+    public async Task<ActionResult<List<DetectedObject>>> DetectObjects(
+        [FromForm] IFormFile? image,
+        [FromForm] string? prompt,
+        [FromForm] string? model,
+        CancellationToken cancellationToken = default)
+    {
+        if (image == null || image.Length == 0)
+        {
+            return BadRequest(new { errorMessage = "Моля, изберете и качете валидно изображение." });
+        }
+
+        var request = await BuildRequestAsync(image, prompt, model, DefaultDetectPrompt, cancellationToken);
+        var result = await _visionService.AnalyzeImageAsync(request, GenerationConfig.ForObjectDetection(), cancellationToken);
+
+        if (!result.Success)
+        {
+            return BadRequest(new { errorMessage = result.ErrorMessage });
+        }
+
+        return Ok(result.DetectedObjects ?? new List<DetectedObject>());
+    }
+
     [HttpGet("health")]
     public IActionResult Health()
     {
@@ -74,5 +89,29 @@ public class VisionController : ControllerBase
             Service = "Gemini Multimodal Vision API",
             Timestamp = DateTime.UtcNow
         });
+    }
+
+    private static async Task<ImageAnalysisRequest> BuildRequestAsync(
+        IFormFile image,
+        string? prompt,
+        string? model,
+        string defaultPrompt,
+        CancellationToken cancellationToken)
+    {
+        return new ImageAnalysisRequest
+        {
+            ImageBytes = await ReadAllBytesAsync(image, cancellationToken),
+            MimeType = string.IsNullOrWhiteSpace(image.ContentType) ? "image/png" : image.ContentType,
+            FileName = image.FileName,
+            Prompt = string.IsNullOrWhiteSpace(prompt) ? defaultPrompt : prompt,
+            ModelName = string.IsNullOrWhiteSpace(model) ? "gemini-2.5-flash" : model
+        };
+    }
+
+    private static async Task<byte[]> ReadAllBytesAsync(IFormFile file, CancellationToken cancellationToken)
+    {
+        using var memoryStream = new MemoryStream();
+        await file.CopyToAsync(memoryStream, cancellationToken);
+        return memoryStream.ToArray();
     }
 }

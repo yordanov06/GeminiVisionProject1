@@ -7,9 +7,6 @@ using Microsoft.Extensions.Options;
 
 namespace GeminiVisionApp.Services;
 
-/// <summary>
-/// Имплементация на услугата за мултимодален анализ на изображения чрез Google Gemini REST API.
-/// </summary>
 public class GeminiVisionService : IGeminiVisionService
 {
     private readonly HttpClient _httpClient;
@@ -25,6 +22,16 @@ public class GeminiVisionService : IGeminiVisionService
         "image/gif"
     };
 
+    private static readonly JsonSerializerOptions PayloadJsonOptions = new()
+    {
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+    };
+
+    private static readonly JsonSerializerOptions ParseJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
     public GeminiVisionService(
         HttpClient httpClient,
         IOptions<GeminiOptions> options,
@@ -37,6 +44,7 @@ public class GeminiVisionService : IGeminiVisionService
 
     public async Task<ImageAnalysisResult> AnalyzeImageAsync(
         ImageAnalysisRequest request,
+        GenerationConfig? generationConfig = null,
         CancellationToken cancellationToken = default)
     {
         if (request == null)
@@ -46,7 +54,6 @@ public class GeminiVisionService : IGeminiVisionService
 
         var stopwatch = Stopwatch.StartNew();
 
-        // Валидация на изображението
         if (request.ImageBytes == null || request.ImageBytes.Length == 0)
         {
             return new ImageAnalysisResult
@@ -56,7 +63,6 @@ public class GeminiVisionService : IGeminiVisionService
             };
         }
 
-        // Валидация на MIME типа
         var mimeType = string.IsNullOrWhiteSpace(request.MimeType) ? "image/png" : request.MimeType.Trim();
         if (!SupportedMimeTypes.Contains(mimeType))
         {
@@ -72,7 +78,6 @@ public class GeminiVisionService : IGeminiVisionService
             mimeType = "image/jpeg";
         }
 
-        // Валидация на API ключа
         if (string.IsNullOrWhiteSpace(_options.ApiKey))
         {
             return new ImageAnalysisResult
@@ -90,37 +95,40 @@ public class GeminiVisionService : IGeminiVisionService
             ? "Опиши подробно какво се вижда на това изображение на български език."
             : request.Prompt.Trim();
 
-        var base64Image = Convert.ToBase64String(request.ImageBytes);
-
-        // Формиране на JSON payload за generateContent
-        var payload = new
+        var parts = new object[]
         {
-            contents = new[]
+            new { text = prompt },
+            new
             {
-                new
+                inline_data = new
                 {
-                    parts = new object[]
-                    {
-                        new { text = prompt },
-                        new
-                        {
-                            inline_data = new
-                            {
-                                mime_type = mimeType,
-                                data = base64Image
-                            }
-                        }
-                    }
+                    mime_type = mimeType,
+                    data = Convert.ToBase64String(request.ImageBytes)
                 }
             }
         };
 
-        var jsonPayload = JsonSerializer.Serialize(payload, new JsonSerializerOptions
+        var payload = new Dictionary<string, object>
         {
-            Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-        });
+            ["contents"] = new[] { new { parts } }
+        };
+
+        if (generationConfig != null)
+        {
+            payload["generationConfig"] = generationConfig;
+        }
+
+        var jsonPayload = JsonSerializer.Serialize(payload, PayloadJsonOptions);
         var baseUrl = _options.BaseUrl.TrimEnd('/');
         var endpointUrl = $"{baseUrl}/{model}:generateContent?key={Uri.EscapeDataString(_options.ApiKey)}";
+
+        var result = new ImageAnalysisResult
+        {
+            ModelUsed = model,
+            PromptUsed = prompt,
+            MimeType = mimeType,
+            ImageSizeBytes = request.ImageBytes.Length
+        };
 
         try
         {
@@ -129,63 +137,96 @@ public class GeminiVisionService : IGeminiVisionService
             var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
             stopwatch.Stop();
+            result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
 
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("Gemini API върна грешка {StatusCode}: {Body}", response.StatusCode, responseBody);
-                return new ImageAnalysisResult
-                {
-                    Success = false,
-                    ModelUsed = model,
-                    PromptUsed = prompt,
-                    MimeType = mimeType,
-                    ImageSizeBytes = request.ImageBytes.Length,
-                    ElapsedMilliseconds = stopwatch.ElapsedMilliseconds,
-                    ErrorMessage = $"Грешка от Gemini API ({(int)response.StatusCode}): {ExtractApiError(responseBody)}"
-                };
+                result.Success = false;
+                result.ErrorMessage = $"Грешка от Gemini API ({(int)response.StatusCode}): {ExtractApiError(responseBody)}";
+                return result;
             }
 
             var extractedText = ExtractTextFromResponse(responseBody);
             if (string.IsNullOrWhiteSpace(extractedText))
             {
-                return new ImageAnalysisResult
-                {
-                    Success = false,
-                    ModelUsed = model,
-                    PromptUsed = prompt,
-                    MimeType = mimeType,
-                    ImageSizeBytes = request.ImageBytes.Length,
-                    ElapsedMilliseconds = stopwatch.ElapsedMilliseconds,
-                    ErrorMessage = "Моделът не върна текстово описание в отговора."
-                };
+                result.Success = false;
+                result.ErrorMessage = "Моделът не върна текстово описание в отговора.";
+                return result;
             }
 
-            return new ImageAnalysisResult
+            result.Success = true;
+            result.Description = extractedText;
+
+            if (generationConfig?.IsJson == true)
             {
-                Success = true,
-                Description = extractedText,
-                ModelUsed = model,
-                PromptUsed = prompt,
-                MimeType = mimeType,
-                ImageSizeBytes = request.ImageBytes.Length,
-                ElapsedMilliseconds = stopwatch.ElapsedMilliseconds
-            };
+                ApplyStructuredJson(result, extractedText);
+            }
+
+            return result;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             stopwatch.Stop();
             _logger.LogError(ex, "Изключение при комуникация с Gemini API.");
-            return new ImageAnalysisResult
-            {
-                Success = false,
-                ModelUsed = model,
-                PromptUsed = prompt,
-                MimeType = mimeType,
-                ImageSizeBytes = request.ImageBytes.Length,
-                ElapsedMilliseconds = stopwatch.ElapsedMilliseconds,
-                ErrorMessage = $"Грешка при свързване с Gemini API: {ex.Message}"
-            };
+            result.Success = false;
+            result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+            result.ErrorMessage = $"Грешка при свързване с Gemini API: {ex.Message}";
+            return result;
         }
+    }
+
+    private static void ApplyStructuredJson(ImageAnalysisResult result, string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(StripCodeFences(json));
+            var root = doc.RootElement;
+
+            JsonElement? array = root.ValueKind == JsonValueKind.Array ? root : null;
+            if (array == null && root.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in root.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.Array)
+                    {
+                        array = prop.Value;
+                        break;
+                    }
+                }
+            }
+
+            if (array != null)
+            {
+                result.DetectedObjects = array.Value.Deserialize<List<DetectedObject>>(ParseJsonOptions) ?? new();
+            }
+
+            result.Description = JsonSerializer.Serialize(root, new JsonSerializerOptions
+            {
+                WriteIndented = true,
+                Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
+            });
+        }
+        catch (JsonException ex)
+        {
+            result.Success = false;
+            result.ErrorMessage = $"Моделът не върна валиден JSON: {ex.Message}";
+        }
+    }
+
+    private static string StripCodeFences(string text)
+    {
+        var t = text.Trim();
+        if (t.StartsWith("```"))
+        {
+            var firstNewLine = t.IndexOf('\n');
+            var lastFence = t.LastIndexOf("```", StringComparison.Ordinal);
+            if (firstNewLine > 0 && lastFence > firstNewLine)
+            {
+                t = t.Substring(firstNewLine + 1, lastFence - firstNewLine - 1).Trim();
+            }
+        }
+        return t;
     }
 
     public static string ExtractTextFromResponse(string jsonResponse)
@@ -208,6 +249,12 @@ public class GeminiVisionService : IGeminiVisionService
                 var sb = new StringBuilder();
                 foreach (var part in parts.EnumerateArray())
                 {
+                    if (part.TryGetProperty("thought", out var thought) &&
+                        thought.ValueKind == JsonValueKind.True)
+                    {
+                        continue;
+                    }
+
                     if (part.TryGetProperty("text", out var textProp) &&
                         textProp.ValueKind == JsonValueKind.String)
                     {
@@ -237,7 +284,6 @@ public class GeminiVisionService : IGeminiVisionService
         }
         catch
         {
-            // Игнориране на грешка при парсване на грешката
         }
 
         return jsonResponse;
