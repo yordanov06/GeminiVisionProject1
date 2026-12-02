@@ -1,0 +1,13 @@
+## Visual Studio / .NET
+.vs/
+bin/
+obj/
+*.user
+*.suo
+.local/
+Library/
+__MACOSX/
+.DS_Store
+
+## Локални настройки с API ключа (не се качват в GitHub)
+appsettings.Local.json
