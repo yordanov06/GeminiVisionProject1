@@ -17,6 +17,9 @@ public class VisionController : ControllerBase
     private const string DefaultComparePrompt =
         "Разчети целия ръкописен текст или таблица от изображението. Ако е таблица, представи я като Markdown таблица. Отбележи думите или клетките, в които не си сигурен.";
 
+    private const string DefaultTwoImagesPrompt =
+        "Сравни двете изображения. Изброй в отделни списъци: 1) приликите и 2) разликите между тях (обекти, цветове, позиции, текст).";
+
     private readonly IGeminiVisionService _visionService;
     private readonly ILogger<VisionController> _logger;
 
@@ -102,6 +105,43 @@ public class VisionController : ControllerBase
 
         var comparison = await _visionService.CompareModelsAsync(request, models, cancellationToken);
         return Ok(comparison);
+    }
+
+    [HttpPost("compare-images")]
+    public async Task<ActionResult<ImageAnalysisResult>> CompareImages(
+        [FromForm] IFormFile? image1,
+        [FromForm] IFormFile? image2,
+        [FromForm] string? prompt,
+        [FromForm] string? model,
+        CancellationToken cancellationToken = default)
+    {
+        if (image1 == null || image1.Length == 0 || image2 == null || image2.Length == 0)
+        {
+            return BadRequest(new ImageAnalysisResult
+            {
+                Success = false,
+                ErrorMessage = "Моля, качете и двете изображения."
+            });
+        }
+
+        var request = await BuildRequestAsync(image1, prompt, model, DefaultTwoImagesPrompt, cancellationToken);
+        request.AdditionalImages.Add(new ImageInput
+        {
+            ImageBytes = await ReadAllBytesAsync(image2, cancellationToken),
+            MimeType = string.IsNullOrWhiteSpace(image2.ContentType) ? "image/png" : image2.ContentType,
+            FileName = image2.FileName
+        });
+
+        _logger.LogInformation("Сравнение на изображения '{File1}' и '{File2}' с модел {Model}",
+            image1.FileName, image2.FileName, request.ModelName);
+
+        var result = await _visionService.AnalyzeImageAsync(request, null, cancellationToken);
+        if (!result.Success)
+        {
+            return BadRequest(result);
+        }
+
+        return Ok(result);
     }
 
     [HttpGet("health")]

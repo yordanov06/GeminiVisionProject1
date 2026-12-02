@@ -424,7 +424,7 @@
             <div class="badge-group">
                 <span class="badge">ASP.NET Core 8 Web API</span>
                 <span class="badge">Google AI Studio (Gemini 2.5)</span>
-                <span class="badge">Week 7: JSON • Сравнение на модели</span>
+                <span class="badge">Week 7: JSON • Сравнение • Мулти-изображения</span>
                 <span class="badge">Multimodal Vision</span>
             </div>
         </header>
@@ -432,6 +432,7 @@
         <nav class="tabs">
             <button type="button" class="tab-btn active" data-tab="tab-analyze">Анализ + JSON обекти (Зад. 1)</button>
             <button type="button" class="tab-btn" data-tab="tab-models">Сравнение на модели (Зад. 2)</button>
+            <button type="button" class="tab-btn" data-tab="tab-images">Две изображения (Зад. 3)</button>
         </nav>
 
         <div class="tab-panel active" id="tab-analyze">
@@ -553,6 +554,68 @@
                     <div id="modelsStatus" class="status-banner"></div>
                     <div id="modelsTableWrap"></div>
                     <div id="modelsOutputs"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="tab-panel" id="tab-images">
+            <div class="grid">
+                <div class="card">
+                    <h2>Качване на две изображения</h2>
+                    <form id="imagesForm">
+                        <div class="two-cols">
+                            <div class="form-group">
+                                <label for="image1Input">Изображение 1:</label>
+                                <div class="upload-zone">
+                                    <input type="file" id="image1Input" accept="image/png,image/jpeg,image/webp,image/gif" />
+                                </div>
+                                <div class="preview-box">
+                                    <span class="preview-placeholder" id="image1Placeholder">Няма изображение</span>
+                                    <img id="image1Preview" alt="Изображение 1" />
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="image2Input">Изображение 2:</label>
+                                <div class="upload-zone">
+                                    <input type="file" id="image2Input" accept="image/png,image/jpeg,image/webp,image/gif" />
+                                </div>
+                                <div class="preview-box">
+                                    <span class="preview-placeholder" id="image2Placeholder">Няма изображение</span>
+                                    <img id="image2Preview" alt="Изображение 2" />
+                                </div>
+                            </div>
+                        </div>
+                        <div class="sample-buttons" style="margin-bottom:1rem">
+                            <button type="button" class="btn-sample" id="btnSamplePair">Генерирай две примерни снимки с разлики</button>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="imagesModel">Модел:</label>
+                            <select id="imagesModel">
+                                <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
+                                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                                <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                            </select>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="imagesPrompt">Промпт:</label>
+                            <textarea id="imagesPrompt">Сравни двете изображения. Изброй в отделни списъци: 1) приликите и 2) разликите между тях (обекти, цветове, позиции, текст).</textarea>
+                        </div>
+
+                        <button type="submit" class="btn-submit" id="imagesBtn"><span>Открий разликите и приликите</span></button>
+                    </form>
+                </div>
+
+                <div class="card">
+                    <h2>Резултат</h2>
+                    <div id="imagesStatus" class="status-banner"></div>
+                    <div class="meta-bar">
+                        <div class="meta-pill">Модел: <strong id="imagesMetaModel">—</strong></div>
+                        <div class="meta-pill">Време: <strong id="imagesMetaTime">—</strong></div>
+                        <div class="meta-pill">Изображения: <strong id="imagesMetaCount">—</strong></div>
+                    </div>
+                    <div class="result-box" id="imagesOutput">Тук ще се появи сравнението на двете изображения...</div>
                 </div>
             </div>
         </div>
@@ -887,6 +950,90 @@
                             }
                         });
 
+                        const image1Input = document.getElementById('image1Input');
+                        const image2Input = document.getElementById('image2Input');
+                        bindPreview(image1Input, document.getElementById('image1Preview'), document.getElementById('image1Placeholder'));
+                        bindPreview(image2Input, document.getElementById('image2Preview'), document.getElementById('image2Placeholder'));
+
+                        function drawShapesScene(variant) {
+                            const canvas = document.createElement('canvas');
+                            canvas.width = 640; canvas.height = 360;
+                            const ctx = canvas.getContext('2d');
+                            ctx.fillStyle = '#fefce8'; ctx.fillRect(0, 0, 640, 360);
+
+                            ctx.fillStyle = '#ef4444';
+                            ctx.beginPath();
+                            if (variant === 1) ctx.arc(140, 180, 70, 0, Math.PI * 2); else ctx.arc(150, 230, 90, 0, Math.PI * 2);
+                            ctx.fill();
+
+                            ctx.fillStyle = variant === 1 ? '#3b82f6' : '#8b5cf6';
+                            ctx.fillRect(260, 110, 130, 130);
+
+                            if (variant === 1) {
+                                ctx.fillStyle = '#10b981';
+                                ctx.beginPath(); ctx.moveTo(510, 105); ctx.lineTo(440, 245); ctx.lineTo(580, 245); ctx.closePath(); ctx.fill();
+                            } else {
+                                ctx.fillStyle = '#f59e0b';
+                                ctx.beginPath();
+                                for (let i = 0; i < 10; i++) {
+                                    const r = i % 2 === 0 ? 70 : 30;
+                                    const a = Math.PI / 5 * i - Math.PI / 2;
+                                    ctx.lineTo(510 + r * Math.cos(a), 175 + r * Math.sin(a));
+                                }
+                                ctx.closePath(); ctx.fill();
+                            }
+
+                            ctx.fillStyle = '#1e293b';
+                            ctx.font = 'bold 22px sans-serif';
+                            ctx.fillText(variant === 1 ? 'Сцена А – версия 1' : 'Сцена А – версия 2', 210, 45);
+                            return canvas;
+                        }
+
+                        document.getElementById('btnSamplePair').addEventListener('click', async () => {
+                            setInputFile(image1Input, await canvasToFile(drawShapesScene(1), 'scene-v1.png'));
+                            setInputFile(image2Input, await canvasToFile(drawShapesScene(2), 'scene-v2.png'));
+                        });
+
+                        document.getElementById('imagesForm').addEventListener('submit', async (e) => {
+                            e.preventDefault();
+                            const status = document.getElementById('imagesStatus');
+                            const btn = document.getElementById('imagesBtn');
+                            const output = document.getElementById('imagesOutput');
+                            const f1 = image1Input.files && image1Input.files[0];
+                            const f2 = image2Input.files && image2Input.files[0];
+                            if (!f1 || !f2) { setStatus(status, 'error', 'Моля, изберете и двете изображения.'); return; }
+
+                            const formData = new FormData();
+                            formData.append('image1', f1, f1.name);
+                            formData.append('image2', f2, f2.name);
+                            formData.append('prompt', document.getElementById('imagesPrompt').value);
+                            formData.append('model', document.getElementById('imagesModel').value);
+
+                            btn.disabled = true;
+                            setStatus(status, 'loading', 'Изпращане на двете изображения към Gemini...');
+                            output.textContent = 'Сравняване...';
+
+                            try {
+                                const response = await fetch('/api/vision/compare-images', { method: 'POST', body: formData });
+                                const data = await response.json();
+                                document.getElementById('imagesMetaModel').textContent = data.modelUsed || '—';
+                                document.getElementById('imagesMetaTime').textContent = data.elapsedMilliseconds ? data.elapsedMilliseconds + ' ms' : '—';
+                                document.getElementById('imagesMetaCount').textContent = data.imageCount || '—';
+
+                                if (response.ok && data.success) {
+                                    setStatus(status, 'success', 'Сравнението завърши успешно!');
+                                    output.textContent = data.description;
+                                } else {
+                                    setStatus(status, 'error', data.errorMessage || 'Грешка при сравнението.');
+                                    output.textContent = data.errorMessage || 'Неуспешно сравнение.';
+                                }
+                            } catch (err) {
+                                setStatus(status, 'error', 'Мрежова грешка: ' + err.message);
+                                output.textContent = 'Грешка: ' + err.message;
+                            } finally {
+                                btn.disabled = false;
+                            }
+                        });
     </script>
 </body>
 </html>

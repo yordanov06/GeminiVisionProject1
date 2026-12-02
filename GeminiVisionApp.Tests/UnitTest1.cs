@@ -352,4 +352,65 @@ public class GeminiVisionServiceTests
         Assert.Equal("gemini-3.8-flash", pro.ModelUsed);
         Assert.Equal("gemini-2.5-pro", pro.FallbackFrom);
     }
+
+    [Fact]
+    public async Task Task3_AnalyzeImageAsync_TwoImages_SendsBothInOneRequest()
+    {
+        var handler = new FakeHttpMessageHandler(_ => OkGemini("Прилики: ... Разлики: ..."));
+        var service = CreateService(handler);
+        var img1 = new byte[] { 11, 12, 13 };
+        var img2 = new byte[] { 21, 22, 23, 24 };
+
+        var request = new ImageAnalysisRequest
+        {
+            ImageBytes = img1,
+            MimeType = "image/png",
+            Prompt = "Намери разликите."
+        };
+        request.AdditionalImages.Add(new ImageInput { ImageBytes = img2, MimeType = "image/jpeg" });
+
+        var result = await service.AnalyzeImageAsync(request);
+
+        Assert.True(result.Success);
+        Assert.Equal(2, result.ImageCount);
+        Assert.Equal(img1.Length + img2.Length, result.ImageSizeBytes);
+        Assert.Contains(Convert.ToBase64String(img1), handler.LastRequestBody);
+        Assert.Contains(Convert.ToBase64String(img2), handler.LastRequestBody);
+        Assert.Contains("Изображение 2:", handler.LastRequestBody);
+    }
+
+    [Fact]
+    public async Task Task3_AnalyzeImageAsync_EmptySecondImage_ReturnsValidationError()
+    {
+        var handler = new FakeHttpMessageHandler(_ => OkGemini("x"));
+        var service = CreateService(handler);
+
+        var request = new ImageAnalysisRequest { ImageBytes = new byte[] { 1 }, MimeType = "image/png" };
+        request.AdditionalImages.Add(new ImageInput { ImageBytes = Array.Empty<byte>(), MimeType = "image/png" });
+
+        var result = await service.AnalyzeImageAsync(request);
+
+        Assert.False(result.Success);
+        Assert.Contains("Изображение 2", result.ErrorMessage);
+        Assert.Null(handler.LastRequest);
+    }
+
+    [Fact]
+    public async Task Task3_VisionController_CompareImages_MissingSecondImage_ReturnsBadRequest()
+    {
+        var service = CreateService(new FakeHttpMessageHandler(_ => OkGemini("x")));
+        var controller = new VisionController(service, NullLogger<VisionController>.Instance);
+
+        var bytes = new byte[] { 1, 2, 3 };
+        using var stream = new MemoryStream(bytes);
+        IFormFile file1 = new FormFile(stream, 0, bytes.Length, "image1", "a.png")
+        {
+            Headers = new HeaderDictionary(),
+            ContentType = "image/png"
+        };
+
+        var actionResult = await controller.CompareImages(file1, null, "Разлики?", "gemini-2.5-flash");
+
+        Assert.IsType<BadRequestObjectResult>(actionResult.Result);
+    }
 }

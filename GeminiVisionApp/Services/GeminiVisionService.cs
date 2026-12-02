@@ -54,29 +54,43 @@ public class GeminiVisionService : IGeminiVisionService
 
         var stopwatch = Stopwatch.StartNew();
 
-        if (request.ImageBytes == null || request.ImageBytes.Length == 0)
+        var allImages = new List<ImageInput>
         {
-            return new ImageAnalysisResult
+            new() { ImageBytes = request.ImageBytes ?? Array.Empty<byte>(), MimeType = request.MimeType, FileName = request.FileName }
+        };
+        allImages.AddRange(request.AdditionalImages ?? new List<ImageInput>());
+
+        for (var i = 0; i < allImages.Count; i++)
+        {
+            var prefix = allImages.Count > 1 ? $"Изображение {i + 1}: " : string.Empty;
+            var img = allImages[i];
+
+            if (img.ImageBytes == null || img.ImageBytes.Length == 0)
             {
-                Success = false,
-                ErrorMessage = "Липсват данни за изображението (празен файл)."
-            };
+                return new ImageAnalysisResult
+                {
+                    Success = false,
+                    ImageCount = allImages.Count,
+                    ErrorMessage = prefix + "Липсват данни за изображението (празен файл)."
+                };
+            }
+
+            var mt = string.IsNullOrWhiteSpace(img.MimeType) ? "image/png" : img.MimeType.Trim();
+            if (!SupportedMimeTypes.Contains(mt))
+            {
+                return new ImageAnalysisResult
+                {
+                    Success = false,
+                    ImageCount = allImages.Count,
+                    ErrorMessage = prefix + $"Неподдържан формат на изображението: {mt}. Поддържани са PNG, JPEG, WEBP и GIF."
+                };
+            }
+
+            img.MimeType = mt.Equals("image/jpg", StringComparison.OrdinalIgnoreCase) ? "image/jpeg" : mt;
         }
 
-        var mimeType = string.IsNullOrWhiteSpace(request.MimeType) ? "image/png" : request.MimeType.Trim();
-        if (!SupportedMimeTypes.Contains(mimeType))
-        {
-            return new ImageAnalysisResult
-            {
-                Success = false,
-                ErrorMessage = $"Неподдържан формат на изображението: {mimeType}. Поддържани са PNG, JPEG, WEBP и GIF."
-            };
-        }
-
-        if (mimeType.Equals("image/jpg", StringComparison.OrdinalIgnoreCase))
-        {
-            mimeType = "image/jpeg";
-        }
+        var mimeType = allImages[0].MimeType;
+        var totalSize = allImages.Sum(x => x.ImageBytes.Length);
 
         if (string.IsNullOrWhiteSpace(_options.ApiKey))
         {
@@ -95,18 +109,23 @@ public class GeminiVisionService : IGeminiVisionService
             ? "Опиши подробно какво се вижда на това изображение на български език."
             : request.Prompt.Trim();
 
-        var parts = new object[]
+        var parts = new List<object> { new { text = prompt } };
+        for (var i = 0; i < allImages.Count; i++)
         {
-            new { text = prompt },
-            new
+            if (allImages.Count > 1)
+            {
+                parts.Add(new { text = $"Изображение {i + 1}:" });
+            }
+
+            parts.Add(new
             {
                 inline_data = new
                 {
-                    mime_type = mimeType,
-                    data = Convert.ToBase64String(request.ImageBytes)
+                    mime_type = allImages[i].MimeType,
+                    data = Convert.ToBase64String(allImages[i].ImageBytes)
                 }
-            }
-        };
+            });
+        }
 
         var payload = new Dictionary<string, object>
         {
@@ -127,7 +146,8 @@ public class GeminiVisionService : IGeminiVisionService
             ModelUsed = model,
             PromptUsed = prompt,
             MimeType = mimeType,
-            ImageSizeBytes = request.ImageBytes.Length
+            ImageSizeBytes = totalSize,
+            ImageCount = allImages.Count
         };
 
         try
@@ -246,7 +266,10 @@ public class GeminiVisionService : IGeminiVisionService
         ModelName = model,
         ImageBytes = source.ImageBytes,
         MimeType = source.MimeType,
-        FileName = source.FileName
+        FileName = source.FileName,
+        AdditionalImages = source.AdditionalImages
+            .Select(i => new ImageInput { ImageBytes = i.ImageBytes, MimeType = i.MimeType, FileName = i.FileName })
+            .ToList()
     };
 
     private static void ApplyStructuredJson(ImageAnalysisResult result, string json)
