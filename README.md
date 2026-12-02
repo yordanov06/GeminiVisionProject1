@@ -1,4 +1,4 @@
-# Week 7 – Домашна работа
+# Week 7 – Домашна работа (Gemini Multimodal Vision)
 
 ## Променени файлове
 
