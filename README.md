@@ -84,7 +84,7 @@ dotnet test
 
 ## API ключ
 
-API ключът е в `GeminiVisionApp/appsettings.json` (`Gemini:ApiKey`), така че проектът работи веднага след изтегляне. Ако искате да ползвате свой ключ, сменете стойността там или създайте `GeminiVisionApp/appsettings.Local.json` (той е в `.gitignore` и има предимство):
+API ключът е в `GeminiVisionApp/appsettings.json` (`Gemini:ApiKey`), така че проектът работи веднага след изтегляне. Ако ключът е спрял да работи, сменете го с ваш ключ от aistudio.google.com/apikey – в `appsettings.json` или в нов файл `GeminiVisionApp/appsettings.Local.json` (той е в `.gitignore` и има предимство):
 
 ```json
 { "Gemini": { "ApiKey": "ВАШИЯТ_КЛЮЧ" } }
