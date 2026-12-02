@@ -466,6 +466,10 @@
                                 <option value="gemini-2.5-flash" selected>gemini-2.5-flash (Бърз мултимодален модел)</option>
                                 <option value="gemini-2.5-pro">gemini-2.5-pro (Висока прецизност и логика)</option>
                                 <option value="gemini-3.8-flash">gemini-3.8-flash (за нови API ключове)</option>
+                                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (най-лек модел)</option>
+                                <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                                <option value="gemma-3-27b-it">gemma-3-27b-it (Gemma, голяма безплатна квота)</option>
                             </select>
                         </div>
 
@@ -528,6 +532,10 @@
                                 <select id="modelA">
                                     <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
                                     <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                                    <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                                    <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                                    <option value="gemma-3-27b-it">gemma-3-27b-it (Gemma, голяма безплатна квота)</option>
                                 </select>
                             </div>
                             <div class="form-group">
@@ -535,10 +543,14 @@
                                 <select id="modelB">
                                     <option value="gemini-2.5-pro" selected>gemini-2.5-pro</option>
                                     <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                    <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                                    <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                                    <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                                    <option value="gemma-3-27b-it">gemma-3-27b-it (Gemma, голяма безплатна квота)</option>
                                 </select>
                             </div>
                         </div>
-                        <p class="hint">Ако gemini-2.5-pro върне 404 („no longer available to new users“), сървърът автоматично пробва резервния модел от appsettings.json (Gemini:ModelFallbacks).</p>
+                        <p class="hint">Ако gemini-2.5-pro върне 404 („no longer available to new users“), сървърът автоматично пробва резервния модел от appsettings.json (Gemini:ModelFallbacks). Резервните модели са: gemini-2.5-pro / gemini-2.5-flash → gemini-3.8-flash → gemini-3.5-flash-lite → gemini-3.1-flash-lite → gemma-3-27b-it.</p>
 
                         <div class="form-group" style="margin-top:1rem">
                             <label for="modelsPrompt">Сложен визуален промпт:</label>
@@ -595,6 +607,10 @@
                                 <option value="gemini-2.5-flash" selected>gemini-2.5-flash</option>
                                 <option value="gemini-2.5-pro">gemini-2.5-pro</option>
                                 <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite</option>
+                                <option value="gemini-3.6-flash">gemini-3.6-flash</option>
+                                <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite</option>
+                                <option value="gemma-3-27b-it">gemma-3-27b-it (Gemma, голяма безплатна квота)</option>
                             </select>
                         </div>
 
@@ -765,7 +781,8 @@
                             }
 
                             const formData = new FormData();
-                            formData.append('image', fileToSend, currentFileName || 'upload.png');
+                            const imageToSend = await shrinkImage(fileToSend, currentFileName || 'upload.png');
+                            formData.append('image', imageToSend, imageToSend.name);
                             formData.append('prompt', document.getElementById('promptInput').value);
                             formData.append('model', document.getElementById('modelSelect').value);
                             formData.append('jsonOutput', document.getElementById('jsonOutputInput').checked ? 'true' : 'false');
@@ -784,7 +801,8 @@
 
                                 const data = await response.json();
 
-                                metaModel.textContent = data.modelUsed || document.getElementById('modelSelect').value;
+                                metaModel.textContent = (data.modelUsed || document.getElementById('modelSelect').value)
+                                    + (data.fallbackFrom ? ` (вместо ${data.fallbackFrom})` : '');
                                 metaTime.textContent = data.elapsedMilliseconds ? `${data.elapsedMilliseconds} ms` : '—';
                                 metaSize.textContent = data.imageSizeBytes ? `${(data.imageSizeBytes / 1024).toFixed(1)} KB` : '—';
                                 metaMime.textContent = data.mimeType || '—';
@@ -809,6 +827,28 @@
                                 analyzeBtn.disabled = false;
                             }
                         });
+
+                        async function shrinkImage(file, fileName, maxSide = 1600) {
+                            try {
+                                const bitmap = await createImageBitmap(file);
+                                const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
+                                if (scale === 1 && file.size <= 1.5 * 1024 * 1024) {
+                                    if (bitmap.close) bitmap.close();
+                                    return file instanceof File ? file : new File([file], fileName || 'image.png', { type: file.type || 'image/png' });
+                                }
+                                const canvas = document.createElement('canvas');
+                                canvas.width = Math.round(bitmap.width * scale);
+                                canvas.height = Math.round(bitmap.height * scale);
+                                canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+                                if (bitmap.close) bitmap.close();
+                                const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+                                const name = (fileName || 'image').replace(/\.[^.]+$/, '') + '.jpg';
+                                return new File([blob], name, { type: 'image/jpeg' });
+                            } catch (err) {
+                                console.warn('Неуспешно смаляване на изображението, изпраща се оригиналът.', err);
+                                return file;
+                            }
+                        }
 
                         function escapeHtml(value) {
                             return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -908,7 +948,8 @@
                             if (!file) { setStatus(status, 'error', 'Моля, изберете изображение.'); return; }
 
                             const formData = new FormData();
-                            formData.append('image', file, file.name);
+                            const smallFile = await shrinkImage(file, file.name);
+                            formData.append('image', smallFile, smallFile.name);
                             formData.append('prompt', document.getElementById('modelsPrompt').value);
                             formData.append('models', document.getElementById('modelA').value);
                             formData.append('models', document.getElementById('modelB').value);
@@ -925,7 +966,7 @@
 
                                 const rows = data.results.map(r => `
                                     <tr class="${r.success && r.modelUsed === data.fastestModel ? 'winner' : ''}">
-                                        <td><strong>${escapeHtml(r.modelUsed)}</strong>${r.fallbackFrom ? `<br><span class="hint">вместо ${escapeHtml(r.fallbackFrom)} (404)</span>` : ''}</td>
+                                        <td><strong>${escapeHtml(r.modelUsed)}</strong>${r.fallbackFrom ? `<br><span class="hint">вместо ${escapeHtml(r.fallbackFrom)}${r.fallbackReason ? ': ' + escapeHtml(r.fallbackReason) : ''}</span>` : ''}</td>
                                         <td>${r.elapsedMilliseconds} ms ${r.success && r.modelUsed === data.fastestModel ? '⚡' : ''}</td>
                                         <td>${r.success ? r.wordCount + ' думи / ' + r.characterCount + ' знака' : '—'} ${r.success && r.modelUsed === data.mostDetailedModel ? '📝' : ''}</td>
                                         <td>${r.success ? 'OK' : 'Грешка'}</td>
@@ -1004,8 +1045,10 @@
                             if (!f1 || !f2) { setStatus(status, 'error', 'Моля, изберете и двете изображения.'); return; }
 
                             const formData = new FormData();
-                            formData.append('image1', f1, f1.name);
-                            formData.append('image2', f2, f2.name);
+                            const small1 = await shrinkImage(f1, f1.name);
+                            formData.append('image1', small1, small1.name);
+                            const small2 = await shrinkImage(f2, f2.name);
+                            formData.append('image2', small2, small2.name);
                             formData.append('prompt', document.getElementById('imagesPrompt').value);
                             formData.append('model', document.getElementById('imagesModel').value);
 
@@ -1016,7 +1059,8 @@
                             try {
                                 const response = await fetch('/api/vision/compare-images', { method: 'POST', body: formData });
                                 const data = await response.json();
-                                document.getElementById('imagesMetaModel').textContent = data.modelUsed || '—';
+                                document.getElementById('imagesMetaModel').textContent = (data.modelUsed || '—')
+                                    + (data.fallbackFrom ? ` (вместо ${data.fallbackFrom})` : '');
                                 document.getElementById('imagesMetaTime').textContent = data.elapsedMilliseconds ? data.elapsedMilliseconds + ' ms' : '—';
                                 document.getElementById('imagesMetaCount').textContent = data.imageCount || '—';
 

@@ -41,6 +41,8 @@ public class ImageAnalysisResult
     public int CharacterCount { get; set; }
 
     public string? FallbackFrom { get; set; }
+
+    public string? FallbackReason { get; set; }
 }
 
 public class GenerationConfig
@@ -56,6 +58,14 @@ public class GenerationConfig
     [JsonPropertyName("temperature")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? Temperature { get; set; }
+
+    [JsonPropertyName("maxOutputTokens")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MaxOutputTokens { get; set; }
+
+    [JsonPropertyName("thinkingConfig")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, object>? ThinkingConfig { get; set; }
 
     [JsonIgnore]
     public bool IsJson => string.Equals(ResponseMimeType, "application/json", StringComparison.OrdinalIgnoreCase);
@@ -112,4 +122,10 @@ public class GeminiOptions
     public List<string> ComparisonModels { get; set; } = new();
 
     public Dictionary<string, string> ModelFallbacks { get; set; } = new();
+
+    public int MaxOutputTokens { get; set; } = 8192;
+
+    public string FlashThinkingLevel { get; set; } = "low";
+
+    public int RequestTimeoutSeconds { get; set; } = 60;
 }

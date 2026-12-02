@@ -22,6 +22,10 @@ public class GeminiVisionService : IGeminiVisionService
         "image/gif"
     };
 
+    private const int MaxRetries = 2;
+
+    private const int MaxTimeoutRetries = 0;
+
     private static readonly JsonSerializerOptions PayloadJsonOptions = new()
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
@@ -46,6 +50,42 @@ public class GeminiVisionService : IGeminiVisionService
         ImageAnalysisRequest request,
         GenerationConfig? generationConfig = null,
         CancellationToken cancellationToken = default)
+    {
+        if (request == null)
+        {
+            throw new ArgumentNullException(nameof(request));
+        }
+
+        var originalModel = string.IsNullOrWhiteSpace(request.ModelName) ? _options.DefaultModel : request.ModelName.Trim();
+        var result = await AnalyzeCoreAsync(request, generationConfig, cancellationToken);
+        var tried = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { result.ModelUsed };
+        var firstError = result.Success ? null : result.ErrorMessage;
+
+        while (!result.Success &&
+               result.HttpStatusCode is 404 or 429 or 503 or 504 &&
+               TryGetFallback(result.ModelUsed, out var fallback) &&
+               tried.Add(fallback))
+        {
+            _logger.LogWarning("Модел {Model} върна {Code}. Използва се резервен модел {Fallback}.",
+                result.ModelUsed, result.HttpStatusCode, fallback);
+
+            result = await AnalyzeCoreAsync(CloneForModel(request, fallback), generationConfig, cancellationToken);
+        }
+
+        if (!string.IsNullOrEmpty(result.ModelUsed) &&
+            !string.Equals(result.ModelUsed, originalModel, StringComparison.OrdinalIgnoreCase))
+        {
+            result.FallbackFrom = originalModel;
+            result.FallbackReason = firstError;
+        }
+
+        return result;
+    }
+
+    private async Task<ImageAnalysisResult> AnalyzeCoreAsync(
+        ImageAnalysisRequest request,
+        GenerationConfig? generationConfig,
+        CancellationToken cancellationToken)
     {
         if (request == null)
         {
@@ -132,9 +172,10 @@ public class GeminiVisionService : IGeminiVisionService
             ["contents"] = new[] { new { parts } }
         };
 
-        if (generationConfig != null)
+        var effectiveConfig = BuildEffectiveConfig(generationConfig, model);
+        if (effectiveConfig != null)
         {
-            payload["generationConfig"] = generationConfig;
+            payload["generationConfig"] = effectiveConfig;
         }
 
         var jsonPayload = JsonSerializer.Serialize(payload, PayloadJsonOptions);
@@ -152,11 +193,54 @@ public class GeminiVisionService : IGeminiVisionService
 
         try
         {
-            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
-            using var response = await _httpClient.PostAsync(endpointUrl, content, cancellationToken);
-            var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            HttpResponseMessage? lastResponse = null;
+            string responseBody = string.Empty;
+            var attemptTimeout = TimeSpan.FromSeconds(Math.Max(10, _options.RequestTimeoutSeconds));
+            for (var attempt = 1; ; attempt++)
+            {
+                lastResponse?.Dispose();
+                lastResponse = null;
+                stopwatch.Restart();
 
-            stopwatch.Stop();
+                using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                attemptCts.CancelAfter(attemptTimeout);
+                try
+                {
+                    using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+                    lastResponse = await _httpClient.PostAsync(endpointUrl, content, attemptCts.Token);
+                    responseBody = await lastResponse.Content.ReadAsStringAsync(attemptCts.Token);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    stopwatch.Stop();
+                    _logger.LogWarning("{Model} не отговори за {Seconds} s (опит {Attempt}).", model, attemptTimeout.TotalSeconds, attempt);
+                    if (attempt <= MaxTimeoutRetries)
+                    {
+                        continue;
+                    }
+
+                    result.Success = false;
+                    result.HttpStatusCode = 504;
+                    result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+                    result.ErrorMessage = $"Моделът {model} не отговори за {attemptTimeout.TotalSeconds:0} секунди (претоварен е). Опитайте отново по-късно или с друг модел.";
+                    return result;
+                }
+                stopwatch.Stop();
+
+                var code = (int)lastResponse!.StatusCode;
+                var quotaExhausted = code == 429 &&
+                    (responseBody.Contains("limit: 0", StringComparison.Ordinal) ||
+                     responseBody.Contains("per day", StringComparison.OrdinalIgnoreCase));
+                if ((code == 503 || code == 429) && !quotaExhausted && attempt <= MaxRetries)
+                {
+                    _logger.LogWarning("Gemini върна {Code} за {Model}. Повторен опит {Attempt}/{Max}...", code, model, attempt, MaxRetries);
+                    await Task.Delay(TimeSpan.FromSeconds(2 * attempt), cancellationToken);
+                    continue;
+                }
+                break;
+            }
+
+            using var response = lastResponse!;
             result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
 
             if (!response.IsSuccessStatusCode)
@@ -164,7 +248,13 @@ public class GeminiVisionService : IGeminiVisionService
                 _logger.LogWarning("Gemini API върна грешка {StatusCode}: {Body}", response.StatusCode, responseBody);
                 result.Success = false;
                 result.HttpStatusCode = (int)response.StatusCode;
-                result.ErrorMessage = $"Грешка от Gemini API ({(int)response.StatusCode}): {ExtractApiError(responseBody)}";
+                result.ErrorMessage = (int)response.StatusCode != 429
+                    ? $"Грешка от Gemini API ({(int)response.StatusCode}): {ExtractApiError(responseBody)}"
+                    : responseBody.Contains("limit: 0", StringComparison.Ordinal)
+                        ? $"Моделът {model} не е достъпен в безплатния план на Gemini API (квота 0)."
+                        : responseBody.Contains("per day", StringComparison.OrdinalIgnoreCase)
+                            ? $"Дневната безплатна квота за {model} е изчерпана. Изберете друг модел или опитайте утре."
+                            : $"Твърде много заявки към {model}. Изчакайте минута и опитайте отново.";
                 return result;
             }
 
@@ -173,6 +263,13 @@ public class GeminiVisionService : IGeminiVisionService
             {
                 result.Success = false;
                 result.ErrorMessage = "Моделът не върна текстово описание в отговора.";
+                return result;
+            }
+
+            if (GetFinishReason(responseBody) == "MAX_TOKENS" && generationConfig?.IsJson == true)
+            {
+                result.Success = false;
+                result.ErrorMessage = "Моделът достигна лимита на токените, преди да завърши JSON-а. Опитайте с по-проста снимка или по-кратък промпт.";
                 return result;
             }
 
@@ -227,16 +324,6 @@ public class GeminiVisionService : IGeminiVisionService
         foreach (var model in modelList)
         {
             var result = await AnalyzeImageAsync(CloneForModel(request, model), null, cancellationToken);
-
-            if (!result.Success && result.HttpStatusCode == 404 &&
-                TryGetFallback(model, out var fallback))
-            {
-                _logger.LogWarning("Модел {Model} е недостъпен (404). Използва се резервен модел {Fallback}.", model, fallback);
-                var fallbackResult = await AnalyzeImageAsync(CloneForModel(request, fallback), null, cancellationToken);
-                fallbackResult.FallbackFrom = model;
-                result = fallbackResult;
-            }
-
             comparison.Results.Add(result);
         }
 
@@ -246,6 +333,29 @@ public class GeminiVisionService : IGeminiVisionService
         comparison.MostDetailedModel = successful.OrderByDescending(r => r.WordCount).FirstOrDefault()?.ModelUsed;
 
         return comparison;
+    }
+
+    private GenerationConfig? BuildEffectiveConfig(GenerationConfig? source, string model)
+    {
+        var config = new GenerationConfig
+        {
+            ResponseMimeType = source?.ResponseMimeType,
+            ResponseSchema = source?.ResponseSchema,
+            Temperature = source?.Temperature,
+            MaxOutputTokens = source?.MaxOutputTokens ?? (_options.MaxOutputTokens > 0 ? _options.MaxOutputTokens : null),
+            ThinkingConfig = source?.ThinkingConfig
+        };
+
+        var isGemini3Flash = model.StartsWith("gemini-3", StringComparison.OrdinalIgnoreCase) &&
+                             model.Contains("flash", StringComparison.OrdinalIgnoreCase);
+        if (config.ThinkingConfig == null && isGemini3Flash && !string.IsNullOrWhiteSpace(_options.FlashThinkingLevel))
+        {
+            config.ThinkingConfig = new Dictionary<string, object> { ["thinkingLevel"] = _options.FlashThinkingLevel };
+        }
+
+        var isEmpty = config.ResponseMimeType == null && config.ResponseSchema == null && config.Temperature == null &&
+                      config.MaxOutputTokens == null && config.ThinkingConfig == null;
+        return isEmpty ? null : config;
     }
 
     private bool TryGetFallback(string model, out string fallback)
@@ -365,6 +475,23 @@ public class GeminiVisionService : IGeminiVisionService
         }
 
         return string.Empty;
+    }
+
+    private static string? GetFinishReason(string jsonResponse)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(jsonResponse);
+            if (doc.RootElement.TryGetProperty("candidates", out var c) && c.ValueKind == JsonValueKind.Array &&
+                c.GetArrayLength() > 0 && c[0].TryGetProperty("finishReason", out var fr))
+            {
+                return fr.GetString();
+            }
+        }
+        catch
+        {
+        }
+        return null;
     }
 
     private static string ExtractApiError(string jsonResponse)
